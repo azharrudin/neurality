@@ -45,14 +45,20 @@ pure Python, use `np.asarray(prediction).ravel()` or operate on the nested lists
 ### Simple Transformer
 
 [simple_transformer.ipynb](../examples/simple_transformer/simple_transformer.ipynb) implements a
-byte-level BPE tokenizer, trains a small causal model on a single paragraph, and generates tokens
-greedily. Its model uses learned token/position embeddings, multi-head attention,
+byte-level BPE tokenizer, trains a small causal model on text windows, and samples tokens
+using temperature. Its model uses learned token/position embeddings, multi-head attention,
 pre-normalization residual blocks, dropout, GELU, and vocabulary softmax.
 
 The tokenizer is notebook code, not a Neurality API. Keep learned merges and vocabulary with any
 saved model. A one-paragraph fitting exercise does not demonstrate broad language capabilities.
 Long sequence lengths increase attention work quadratically; start with the short synthetic
 example in the [Transformer guide](transformer.md#a-complete-small-language-model).
+
+The notebook caps context at 128 tokens and samples one contiguous training window per step.
+Targets are shifted by one token within that window, and generation uses the same context limit.
+This keeps attention memory bounded when the corpus grows while retaining `MLX_GPU` execution.
+If Metal reports `RESOURCE_EXHAUSTED` while allocating attention scores, restart the notebook
+kernel and run all cells so the context limit replaces any earlier full-corpus inputs.
 
 ## Running the tests
 
@@ -100,7 +106,7 @@ arbitrary datasets.
 
 ## Scope and extension points
 
-Neurality is an educational implementation. It has no GPU execution, convolution/recurrent
+Neurality is an educational implementation. It supports optional [MLX device execution](mlx.md) and has no convolution/recurrent
 layers, general autodiff graph, built-in trainer, early stopping, tokenizer, or integrated
 masked-loss API. Pure Python support does not establish MicroPython or microcontroller
 compatibility.

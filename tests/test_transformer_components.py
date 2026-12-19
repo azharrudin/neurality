@@ -7,7 +7,7 @@ from lib.neurality import Neurality as N
 
 class ComponentTests(unittest.TestCase):
     def test_gradients_and_roundtrip(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             model = N(backend=N.Backends.PYTHON).embedding(3, 3).positional_embedding(4)
             model.residual_start().norm().dense(3, N.Activations.tanh).residual_end()
             model.norm().dense(2, N.Activations.linear).backend(backend)
@@ -39,7 +39,7 @@ class ComponentTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'model.json'
                 model.save(path)
-                for other in N.Backends:
+                for other in (N.Backends.PYTHON, N.Backends.NUMPY):
                     loaded = N.load(path, backend=other)
                     for actual, expected_value in zip(N.Math.flatten(loaded.forward(x)), N.Math.flatten(prediction)):
                         self.assertAlmostEqual(actual, expected_value, places=10)
@@ -47,7 +47,7 @@ class ComponentTests(unittest.TestCase):
                     loaded.backward(target, N.Gradients.gradient_mse)
 
     def test_nested_residuals_and_validation(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             model = N(backend=backend).residual_start().residual_start().residual_end().residual_end()
             self.assertEqual(N.Math.tolist(model.forward([[1, 2]])), [[3, 6]])
             with self.assertRaises(ValueError):

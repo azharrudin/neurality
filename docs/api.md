@@ -14,16 +14,17 @@ Everything is nested inside the `Neurality` class. There is no module-level `Bac
 
 | Call | Behavior and return value |
 |---|---|
-| `N(backend=None)` | Creates a model. Defaults to NumPy, `INPUT_SIZE = 2`, and SGD with learning rate `0.1`. |
+| `N(backend=None, *, seed=None)` | Creates a model. Defaults to NumPy, `INPUT_SIZE = 2`, and SGD with learning rate `0.1`. |
 | `model.fit(data, target=None)` | Stores data/target and sets the input feature count from the last dimension. Returns the model. Does not train. |
 | `model.backend(backend)` | Converts data and parameters to the selected backend, resets optimizer state, and clears forward caches. Returns the model. |
 | `model.optimizer(optimizer)` | Copies optimizer configuration and starts with fresh optimizer state. Returns the model. |
 | `model.forward(data, padding_mask=None, training=None)` | Returns predictions and replaces all forward caches. `training` overrides the model mode for this call. |
 | `model.backward(target, gradient_function, learning_rate=None)` | Computes gradients and immediately applies one optimizer update. Returns the model. |
+| `model.step(data, target, gradient_function, learning_rate=None, *, padding_mask=None)` | Runs one training pass and update, returning predictions from before the update. Uses training mode for this call and clears forward caches. |
 | `model.train(mode=True)` | Sets training mode. Dropout is active only in training mode. Returns the model. |
 | `model.eval()` | Equivalent to `train(False)`. Returns the model. |
 | `model.save(path)` | Writes JSON and returns the model. |
-| `N.load(path, backend=None)` | Class method returning a new model. |
+| `N.load(path, backend=None, *, seed=None)` | Class method returning a new model. |
 
 ### Backend selection
 
@@ -33,7 +34,11 @@ model = N(backend="python")        # enum value also accepted
 model.backend(N.Backends.NUMPY)
 ```
 
-See [backends](backends.md) for the native-Python and NumPy execution models, runtime
+Use `N(backend="mlx_cpu", seed=0)` for MLX on CPU, `backend="mlx_gpu"` for GPU. The enum equivalents are `N.Backends.MLX_CPU`
+and `N.Backends.MLX_GPU`. Unavailable platforms raise an error.
+There is no `device` parameter. See [MLX](mlx.md) for installation, precision, and randomness.
+
+See [backends](backends.md) for the execution models, runtime
 conversion rules, and numerical differences.
 
 `N.backends` is an alias of `N.Backends`. The constructor and instance method accept the enum
@@ -196,7 +201,7 @@ backend.
 | Call | Behavior |
 |---|---|
 | `model.save(path)` | Validates residuals and activations, round-trips the payload through the loader, writes JSON |
-| `N.load(path, backend=None)` | Returns a new model; the file does not store a backend preference |
+| `N.load(path, backend=None, *, seed=None)` | Returns a new model; the file does not store a backend preference |
 
 Model files contain architecture and parameters only. Optimizer state, training data,
 preprocessing, tokenizers, and class labels are not included. See

@@ -5,7 +5,7 @@
 **Neurality** is an educational deep learning library contained in a single Python file,
 [`lib/neurality.py`](lib/neurality.py). It exposes forward propagation, backpropagation, and
 parameter updates for dense neural networks and Transformer-style sequence models, with
-interchangeable pure-Python and NumPy backends.
+interchangeable pure-Python, NumPy, and optional MLX backends.
 
 The design goal is transparency rather than raw performance. There is no automatic
 differentiation, no hidden trainer, and no separate training abstraction. You assemble the
@@ -30,7 +30,7 @@ update parameters with the selected optimizer.
 
 | Area | What is available |
 |---|---|
-| Backends | Pure Python (standard library only) or NumPy, selected per model |
+| Backends | Pure Python, NumPy, MLX CPU or MLX GPU, selected per model |
 | Dense networks | Stacked dense layers with ReLU, Leaky ReLU, GELU, sigmoid, tanh, linear, and softmax activations |
 | Sequences | Trainable token embeddings, learned positional embeddings, causal masks, and padding masks |
 | Attention | Single-head self-attention and multi-head self-attention with an output projection |
@@ -39,7 +39,7 @@ update parameters with the selected optimizer.
 | Objectives | Mean squared error, binary cross-entropy, and categorical cross-entropy, each with a matching gradient |
 | Optimizers | SGD, Momentum, RMSprop, and Adam |
 | Initialization | Normal, Kaiming-style, and Glorot-style weight initialization |
-| Persistence | Versioned JSON save/load that works across both backends |
+| Persistence | Versioned JSON save/load that works across all backends |
 
 Training loops, batching, evaluation, preprocessing, tokenization, masked objectives, and
 generation are intentionally left to application code.
@@ -50,6 +50,7 @@ generation are intentionally left to application code.
   library enums.
 - **NumPy is optional.** It is required for the default backend and for the full test suite.
   The pure-Python backend uses only the standard library.
+- **MLX is optional.** See [MLX setup](docs/mlx.md) for the Python 3.14 GPU notebook and tests.
 
 ## Installation
 
@@ -198,7 +199,8 @@ Start with the [documentation index](docs/README.md).
 | Guide | Contents |
 |---|---|
 | [Architecture](docs/architecture.md) | Internal representation, forward/backward mechanics, tensor shapes, caches, backends |
-| [Backends](docs/backends.md) | NumPy vs native Python: selection, representation, runtime switching, parity, performance |
+| [Backends](docs/backends.md) | Python, NumPy, and MLX: selection, conversion, parity, performance |
+| [MLX backend](docs/mlx.md) | Optional CPU/GPU execution, Apple GPU setup, backend selection, float32 behavior |
 | [Layer guides](docs/layers/README.md) | One page per layer: dense, embeddings, attention, normalization, dropout, residuals |
 | [Dense layer](docs/layers/dense.md) | Construction, forward equation, weight layout, softmax handling, gradients |
 | [Token embeddings](docs/layers/embedding.md) | Lookup tables, index validation, gradient accumulation |
@@ -262,6 +264,7 @@ python -m unittest discover -s tests -v
 | Test module | Coverage |
 |---|---|
 | `test_attention.py` | Attention gradients, causal behavior, token learning, backend parity, JSON, pure-Python operation |
+| `test_mlx_backend.py` | MLX parity, compiled updates, CPU/GPU selection and checkpoint conversion |
 | `test_gelu.py` | GELU values, finite-difference derivative, dense backward, serialization |
 | `test_multihead_attention.py` | Multi-head gradients, padding/causal masks, validation, save/load |
 | `test_transformer_components.py` | Position, normalization, and residual gradients; nested residual validation; backend round trips |
@@ -280,7 +283,7 @@ datasets.
   [training guide](docs/training.md) shows how to write a loop.
 - **No tokenizer.** The BPE tokenizer in the Transformer notebook is example code, not part of
   the library. Persist vocabulary and merge order alongside model weights.
-- **No GPU, convolution, recurrence, or KV cache.** Attention recomputes the full
+- **No convolution, recurrence, or KV cache.** Optional [MLX](docs/mlx.md) enables device execution; attention recomputes the full
   context on every forward call.
 - **Padding masks affect attention keys and values only.** They do not remove padded positions
   from built-in losses. Padding-aware objectives require a masked loss and gradient in

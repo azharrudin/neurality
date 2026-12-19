@@ -29,7 +29,7 @@ class AttentionTests(unittest.TestCase):
 
     def test_all_parameter_gradients(self):
         tokens = [[1, 1, 2], [2, 0, 1]]
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             for causal in (False, True):
                 model = self.model(backend, causal)
                 target = [[[0.1, -0.2], [0.4, 0.1], [-0.1, 0.2]]] * 2
@@ -59,7 +59,7 @@ class AttentionTests(unittest.TestCase):
                     self.assertAlmostEqual((old - actual) / 0.1, numerical, places=7)
 
     def test_causal_mask(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             model = self.model(backend)
             original = model.forward([[0, 1, 2]])
             changed = model.forward([[0, 1, 3]])
@@ -74,7 +74,7 @@ class AttentionTests(unittest.TestCase):
         tokens = [[0, 1], [1, 0]]
         target = [[[0.2, 0.1], [0.4, -0.2]]] * 2
         for name in ('SGD', 'Momentum', 'RMSprop', 'Adam'):
-            py, np = [self.model(backend) for backend in N.Backends]
+            py, np = [self.model(backend) for backend in (N.Backends.PYTHON, N.Backends.NUMPY)]
             for model in (py, np):
                 model.optimizer(getattr(N.Optimizers, name)(learning_rate=0.01))
                 for _ in range(3):
@@ -87,7 +87,7 @@ class AttentionTests(unittest.TestCase):
         tokens = [[0, 1, 2], [1, 2, 0]]
         labels = [[1, 2, 0], [2, 0, 1]]
         targets = [[[float(k == label) for k in range(4)] for label in row] for row in labels]
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             model = self.model(backend, objective='cce')
             model.optimizer(N.Optimizers.Adam(learning_rate=0.03))
             initial = N.Loss.loss_cce(model.forward(tokens), targets)
@@ -102,7 +102,7 @@ class AttentionTests(unittest.TestCase):
                 self.assertEqual(actual, expected)
 
     def test_attention_without_embedding(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             model = N(backend=backend).attention(embedding_size=2, key_size=3)
             single = [[0.2, 0.3], [0.5, -0.1]]
             self.assertEqual(N.Math.shape(model.forward(single)), (2, 2))
@@ -111,7 +111,7 @@ class AttentionTests(unittest.TestCase):
             model.backward([[[0, 0], [0, 0]]] * 2, N.Gradients.gradient_mse)
 
     def test_stacked_attention_gradient(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             model = N(backend=backend).embedding(3, 2)
             model.dense(3, N.Activations.tanh).attention(key_size=2, causal=True)
             model.attention(key_size=3).dense(3, N.Activations.softmax)
@@ -135,7 +135,7 @@ class AttentionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'model.json'
             model.save(path)
-            for backend in N.Backends:
+            for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
                 restored = N.load(path, backend=backend)
                 self.assert_close(restored.forward(tokens), expected)
                 restored.backend(N.Backends.PYTHON)
@@ -148,12 +148,12 @@ class AttentionTests(unittest.TestCase):
                 N.load(path, backend=N.Backends.PYTHON)
         path = Path('examples/titanic_survivor/model.json')
         if path.exists():
-            for backend in N.Backends:
+            for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
                 old = N.load(path, backend=backend)
                 old.forward([[0] * old.INPUT_SIZE])
 
     def test_dense_regression_and_validation(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             random.seed(1)
             model = N(backend=backend).fit([[0, 1], [1, 0]])
             model.dense(3, N.Activations.tanh).dense(1, N.Activations.sigmoid)

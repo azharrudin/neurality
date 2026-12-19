@@ -10,7 +10,7 @@ from lib.neurality import Neurality as N
 
 class DropoutTests(unittest.TestCase):
     def test_eval_is_identity(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             model = N(backend=backend).dropout(0.5)
             data = [[1.0, 2.0], [3.0, 4.0]]
             self.assertEqual(N.Math.tolist(model.forward(data, training=False)), data)
@@ -18,7 +18,7 @@ class DropoutTests(unittest.TestCase):
             self.assertEqual(N.Math.tolist(model.forward(data)), data)
 
     def test_train_mode_masks_and_scales(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             np.random.seed(0)
             random.seed(0)
             data = [[1.0] * 10 for _ in range(10)]
@@ -32,7 +32,7 @@ class DropoutTests(unittest.TestCase):
             self.assertEqual(N.Math.tolist(no_op.forward(data, training=True)), data)
 
     def test_backward_applies_mask(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             model = N(backend=backend)
             model.dense(1, N.Activations.linear, bias=0)
             model.dropout(0.5)
@@ -62,20 +62,20 @@ class DropoutTests(unittest.TestCase):
         self.assertTrue(model.training)
 
     def test_invalid_rate(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             for rate in (-0.1, 1.0, float("nan"), True):
                 with self.assertRaises(ValueError):
                     N(backend=backend).dropout(rate)
 
     def test_serialization_roundtrip(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             model = N(backend=backend).dropout(0.25)
             data = [[1.0, 2.0], [3.0, 4.0]]
             model.forward(data, training=False)
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / "model.json"
                 model.save(path)
-                for other in N.Backends:
+                for other in (N.Backends.PYTHON, N.Backends.NUMPY):
                     loaded = N.load(path, backend=other)
                     self.assertEqual(loaded.layers[0]["type"], "dropout")
                     self.assertAlmostEqual(float(loaded.layers[0]["rate"]), 0.25)

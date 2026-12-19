@@ -1,9 +1,9 @@
-# Backends: NumPy and native Python
+# Backends: Python, NumPy, and MLX
 
 [Documentation index](README.md) · [Architecture](architecture.md) · [API reference](api.md) ·
 [Initialization](initialization.md) · [Serialization](serialization.md)
 
-Neurality runs on one of two interchangeable backends. The model mathematics and the public API
+Neurality provides Python, NumPy, and two optional MLX backend variants. The model mathematics and the public API
 are the same; the difference is how tensors are represented and which library performs the
 operations.
 
@@ -20,8 +20,13 @@ operations.
 | Typical speed | Slower | Faster, especially for dense layers |
 | Portability | Very high | Requires NumPy |
 
-Both backends execute the same forward and backward algorithms. Backend selection does not
+All backends use the same layer equations and manual gradients. MLX vectorizes sequence
+operations. Backend selection does not
 change layer parameters, loss definitions, mask semantics, or JSON structure.
+
+The table above compares the original Python and NumPy backends. The optional
+[MLX backend](mlx.md) adds float32 MLX arrays, `mlx_cpu` and `mlx_gpu` selection, and batched
+sequence kernels. Explicit unavailable MLX devices raise an error.
 
 ## Selecting a backend
 
@@ -332,15 +337,16 @@ backend. See [examples and troubleshooting](examples-and-troubleshooting.md#tita
 | Reproducing a model across environments | Save JSON and load with the backend available there |
 | Comparing implementations numerically | Build once, convert or reload, allow tolerance |
 
-Neither backend provides GPU acceleration, automatic differentiation, or full vectorization of
-every layer. The native backend prioritizes portability and readability; the NumPy backend
+The Python and NumPy backends do not provide GPU acceleration. Optional MLX adds device
+execution, while Neurality retains manual differentiation and Python orchestration. The native backend prioritizes portability and readability; the NumPy
+backend
 prioritizes matrix-operation speed.
 
 ## Backend-related API
 
 | Call | Purpose |
 |---|---|
-| `N.Backends.PYTHON`, `N.Backends.NUMPY` | Backend enum values |
+| `N.Backends.PYTHON`, `N.Backends.NUMPY`, `N.Backends.MLX_CPU`, `N.Backends.MLX_GPU` | Backend enum values |
 | `N.backends` | Alias of `N.Backends` |
 | `N(backend=...)` | Select at construction; required before NumPy is imported |
 | `model.backend(...)` | Convert the model, reset optimizer state, clear caches |
@@ -351,4 +357,4 @@ prioritizes matrix-operation speed.
 | `N.load(path, backend=...)` | Load JSON with the selected backend |
 
 For layer-level behavior, continue with the [layer guides](layers/README.md). For the execution
-model shared by both backends, see [architecture](architecture.md).
+model shared by the backends, see [architecture](architecture.md).

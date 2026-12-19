@@ -8,7 +8,7 @@ from lib.neurality import Neurality as N
 class GeluTests(unittest.TestCase):
     def test_values_and_numerical_derivative(self):
         values = [-10, -2, -1, 0, 1, 2, 10]
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             with self.subTest(backend=backend):
                 x = N.Math.array([values], backend)
                 output = N.Math.flatten(N.Activations.gelu(x))
@@ -23,7 +23,7 @@ class GeluTests(unittest.TestCase):
                     self.assertAlmostEqual(derivative, numerical, places=8)
 
     def test_dense_backward_and_roundtrip(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             with self.subTest(backend=backend):
                 model = N(backend=backend).fit([[1.0]]).dense(1, N.Activations.gelu)
                 neuron = model.layers[0]['neurons'][0]
@@ -42,7 +42,7 @@ class GeluTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as directory:
                     path = Path(directory) / 'gelu.json'
                     model.save(path)
-                    for other in N.Backends:
+                    for other in (N.Backends.PYTHON, N.Backends.NUMPY):
                         loaded = N.load(path, backend=other)
                         self.assertAlmostEqual(N.Math.flatten(loaded.forward([[1.0]]))[0], expected)
 

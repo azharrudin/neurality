@@ -10,7 +10,7 @@ class MultiheadTests(unittest.TestCase):
         x = [[0, 1, 2], [2, 1, 0]]
         mask = [[1, 1, 0], [0, 1, 1]]
         target = [[[0.1, -0.2], [0.2, 0.3], [-0.1, 0.2]]] * 2
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             model = N(backend=N.Backends.PYTHON).embedding(3, 4).multihead_attention(2, causal=True)
             model.dense(2, N.Activations.linear).backend(backend)
             expected = []
@@ -41,13 +41,13 @@ class MultiheadTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'model.json'
                 model.save(path)
-                for other in N.Backends:
+                for other in (N.Backends.PYTHON, N.Backends.NUMPY):
                     restored = N.load(path, backend=other)
                     for a, b in zip(N.Math.flatten(prediction), N.Math.flatten(restored.forward(x, padding_mask=mask))):
                         self.assertAlmostEqual(a, b, places=10)
 
     def test_mask_behavior_and_validation(self):
-        for backend in N.Backends:
+        for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             for multi in (False, True):
                 model = N(backend=backend)
                 if multi:

@@ -1,1 +1,7 @@
+lib/__pycache__
 __pycache__
+.venv-*
+model.json
+tokenizer.json
+tokens.npy
+*.parquet

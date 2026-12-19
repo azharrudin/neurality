@@ -13,7 +13,7 @@ class containing nested namespaces:
 
 | Namespace | Purpose |
 |---|---|
-| `N.Backends` | `PYTHON` and `NUMPY` enum values |
+| `N.Backends` | `PYTHON`, `NUMPY`, `MLX_CPU` and `MLX_GPU` enum values |
 | `N.Math` | Shape checks, array conversion, elementwise operations, matrix multiplication, reshaping |
 | `N.Activations` | Forward activation functions |
 | `N.Derivations` | Derivatives of the built-in activations |
@@ -32,9 +32,8 @@ A model has two views of its architecture:
 - `model.layers` is the ordered execution plan. Every layer is a dictionary with a `type`,
   its configuration, and its parameters. The list is the source of truth for forward and
   backward passes.
-- `model.perceptrons` contains only dense neuron lists. It exists because dense layers store
-  their parameters per neuron. Sequence models cannot be described from this attribute alone;
-  use `model.layers` when inspecting them.
+- `model.perceptrons` contains only dense neuron lists. MLX exposes live column views here.
+  Use `model.layers` to inspect the complete sequence model.
 
 A dense neuron stores:
 
@@ -48,13 +47,12 @@ A dense neuron stores:
 }
 ```
 
-Dense layer parameters are stored per neuron and stacked into a matrix only when a forward or
-backward pass needs one. Sequence-layer parameters (`weights`, `Wq`, `Wk`, `Wv`, `Wo`, `gamma`,
+Python and NumPy stack neuron weights for each pass. MLX stores a dense weight matrix
+and a bias vector per layer. Sequence-layer parameters (`weights`, `Wq`, `Wk`, `Wv`, `Wo`, `gamma`,
 `beta`) are stored directly on the layer dictionary.
 
-`model.layers` is built in insertion order. There is no graph compiler, no topological sort,
-and no implicit branching: execution follows the list from start to end, with the residual stack
-handling skip connections.
+Execution follows `model.layers` in insertion order, with a residual stack handling skip
+connections. The [MLX engine](mlx.md) can compile this traversal.
 
 ## End-to-end data flow
 
@@ -117,7 +115,10 @@ the total number of scalar output elements.
 
 ## Backends and the Math adapter
 
-Neurality supports two interchangeable backends: the native Python backend (nested lists,
+The optional [MLX backend](mlx.md) adds float32 device arrays and batched sequence kernels.
+It retains manual gradients and uses a model-local PRNG for initialization and dropout.
+
+The original two backends are: the native Python backend (nested lists,
 standard library only) and the NumPy backend (floating-point arrays). The full comparison,
 selection rules, runtime conversion, and parity notes are in [backends](backends.md).
 
