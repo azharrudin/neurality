@@ -4,7 +4,7 @@
 
 **Neurality** is an educational deep learning library contained in a single Python file,
 [`lib/neurality.py`](lib/neurality.py). It exposes forward propagation, backpropagation, and
-parameter updates for dense neural networks and Transformer-style sequence models, with
+parameter updates for dense networks, CNNs and Transformer-style sequence models, with
 interchangeable pure-Python, NumPy, and optional MLX backends.
 
 The design goal is transparency rather than raw performance. There is no automatic
@@ -31,6 +31,7 @@ update parameters with the selected optimizer.
 | Area | What is available |
 |---|---|
 | Backends | Pure Python, NumPy, MLX CPU or MLX GPU, selected per model |
+| [Image models](docs/layers/convolution.md) | Conv2D, max pooling, average pooling and flattening |
 | Dense networks | Stacked dense layers with ReLU, Leaky ReLU, GELU, sigmoid, tanh, linear, and softmax activations |
 | Sequences | Trainable token embeddings, learned positional embeddings, causal masks, and padding masks |
 | Attention | Single-head self-attention and multi-head self-attention with an output projection |
@@ -265,6 +266,7 @@ python -m unittest discover -s tests -v
 |---|---|
 | `test_attention.py` | Attention gradients, causal behavior, token learning, backend parity, JSON, pure-Python operation |
 | `test_mlx_backend.py` | MLX parity, compiled updates, CPU/GPU selection and checkpoint conversion |
+| `test_spatial.py` | Image operations, gradient checks, training and save/load |
 | `test_gelu.py` | GELU values, finite-difference derivative, dense backward, serialization |
 | `test_multihead_attention.py` | Multi-head gradients, padding/causal masks, validation, save/load |
 | `test_transformer_components.py` | Position, normalization, and residual gradients; nested residual validation; backend round trips |
@@ -283,7 +285,7 @@ datasets.
   [training guide](docs/training.md) shows how to write a loop.
 - **No tokenizer.** The BPE tokenizer in the Transformer notebook is example code, not part of
   the library. Persist vocabulary and merge order alongside model weights.
-- **No convolution, recurrence, or KV cache.** Optional [MLX](docs/mlx.md) enables device execution; attention recomputes the full
+- **No recurrence or KV cache.** Optional [MLX](docs/mlx.md) enables device execution; attention recomputes the full
   context on every forward call.
 - **Padding masks affect attention keys and values only.** They do not remove padded positions
   from built-in losses. Padding-aware objectives require a masked loss and gradient in

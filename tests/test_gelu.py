@@ -19,33 +19,40 @@ class GeluTests(unittest.TestCase):
                 for value, derivative in zip(values, derivatives):
                     plus = N.Activations.gelu(N.Math.array([[value + 1e-6]], backend))
                     minus = N.Activations.gelu(N.Math.array([[value - 1e-6]], backend))
-                    numerical = (N.Math.flatten(plus)[0] - N.Math.flatten(minus)[0]) / 2e-6
+                    numerical = (
+                        N.Math.flatten(plus)[0] - N.Math.flatten(minus)[0]
+                    ) / 2e-6
                     self.assertAlmostEqual(derivative, numerical, places=8)
 
     def test_dense_backward_and_roundtrip(self):
         for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
             with self.subTest(backend=backend):
                 model = N(backend=backend).fit([[1.0]]).dense(1, N.Activations.gelu)
-                neuron = model.layers[0]['neurons'][0]
-                neuron['w'][0] = 0.7
-                old = float(neuron['w'][0])
+                neuron = model.layers[0]["neurons"][0]
+                neuron["w"][0] = 0.7
+                old = float(neuron["w"][0])
                 losses = []
                 for offset in (1e-6, -1e-6):
-                    neuron['w'][0] = old + offset
+                    neuron["w"][0] = old + offset
                     losses.append(N.Loss.loss_mse(model.forward([[1.0]]), [[0.2]]))
-                neuron['w'][0] = old
+                neuron["w"][0] = old
                 model.forward([[1.0]])
                 model.backward([[0.2]], N.Gradients.gradient_mse, learning_rate=0.1)
-                self.assertAlmostEqual((old - neuron['w'][0]) / 0.1,
-                                       (losses[0] - losses[1]) / 2e-6, places=7)
+                self.assertAlmostEqual(
+                    (old - neuron["w"][0]) / 0.1,
+                    (losses[0] - losses[1]) / 2e-6,
+                    places=7,
+                )
                 expected = N.Math.flatten(model.forward([[1.0]]))[0]
                 with tempfile.TemporaryDirectory() as directory:
-                    path = Path(directory) / 'gelu.json'
+                    path = Path(directory) / "gelu.json"
                     model.save(path)
                     for other in (N.Backends.PYTHON, N.Backends.NUMPY):
                         loaded = N.load(path, backend=other)
-                        self.assertAlmostEqual(N.Math.flatten(loaded.forward([[1.0]]))[0], expected)
+                        self.assertAlmostEqual(
+                            N.Math.flatten(loaded.forward([[1.0]]))[0], expected
+                        )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

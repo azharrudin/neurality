@@ -1,4 +1,5 @@
 """Optional float32/device tests; legacy numerical tests cover Python/NumPy."""
+
 import importlib.util
 import random
 import subprocess
@@ -17,7 +18,7 @@ MLX_AVAILABLE = importlib.util.find_spec("mlx") is not None
 
 class OptionalDependencyTests(unittest.TestCase):
     def test_no_mlx_import_for_other_backends(self):
-        code = '''
+        code = """
 import builtins
 original = builtins.__import__
 def blocked(name, *args, **kwargs):
@@ -36,12 +37,15 @@ except ImportError as error:
     assert 'MLX is required' in str(error)
 else:
     raise AssertionError('Missing dependency was accepted')
-'''
-        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_device_parameter_removed(self):
         import inspect
+
         for function in (N, N.backend, N.load, N.Math.array):
             self.assertNotIn("device", inspect.signature(function).parameters)
         with self.assertRaises(TypeError):
@@ -55,7 +59,9 @@ else:
 @unittest.skipUnless(MLX_AVAILABLE, "Install mlx to test the optional backend")
 class MlxBackendTests(unittest.TestCase):
     def assert_close(self, actual, expected, atol=3e-6):
-        np.testing.assert_allclose(N.Math.tolist(actual), N.Math.tolist(expected), rtol=3e-5, atol=atol)
+        np.testing.assert_allclose(
+            N.Math.tolist(actual), N.Math.tolist(expected), rtol=3e-5, atol=atol
+        )
 
     def transformer(self, attention="multihead_attention"):
         random.seed(8)
@@ -81,6 +87,7 @@ class MlxBackendTests(unittest.TestCase):
 
     def test_transformer_forward_backward_optimizer_and_roundtrip(self):
         import mlx.core as mx
+
         x = [[1, 1, 2], [2, 0, 1]]  # repeated IDs must accumulate gradients
         y = np.eye(4)[[[1, 2, 0], [0, 1, 2]]].tolist()
         mask = [[1, 1, 0], [0, 1, 1]]  # includes an entirely masked causal query
@@ -88,8 +95,12 @@ class MlxBackendTests(unittest.TestCase):
             path = Path(directory) / "model.json"
             for attention in ("attention", "multihead_attention"):
                 self.transformer(attention).save(path)
-                for optimizer in (N.Optimizers.SGD, N.Optimizers.Momentum,
-                                  N.Optimizers.RMSprop, N.Optimizers.Adam):
+                for optimizer in (
+                    N.Optimizers.SGD,
+                    N.Optimizers.Momentum,
+                    N.Optimizers.RMSprop,
+                    N.Optimizers.Adam,
+                ):
                     a = N.load(path, backend="numpy")
                     b = N.load(path, backend="mlx_cpu", seed=0)
                     a.optimizer(optimizer(learning_rate=0.001))
@@ -101,18 +112,33 @@ class MlxBackendTests(unittest.TestCase):
                         self.assertEqual(pb.dtype, mx.float32)
                         self.assertEqual(b.device, mx.cpu)
                         self.assert_close(pb, pa)
-                        self.assert_close(N.Loss.loss_cce(pb, y), N.Loss.loss_cce(pa, y))
+                        self.assert_close(
+                            N.Loss.loss_cce(pb, y), N.Loss.loss_cce(pa, y)
+                        )
                         a.backward(y, N.Gradients.gradient_cce)
                         b.backward(y, N.Gradients.gradient_cce)
                         self.compare_parameters(a, b)
                 b.save(path)
                 for backend in ("python", "numpy", "mlx_cpu"):
                     restored = N.load(path, backend=backend)
-                    self.assert_close(restored.forward(x, padding_mask=mask), b.forward(x, padding_mask=mask))
+                    self.assert_close(
+                        restored.forward(x, padding_mask=mask),
+                        b.forward(x, padding_mask=mask),
+                    )
 
     def test_dense_activations_losses_and_custom_gradient(self):
-        for name in ("relu", "gelu", "sigmoid", "tanh", "linear", "leaky_relu", "softmax"):
-            losses = ("mse", "bce", "cce") if name in ("sigmoid", "softmax") else ("mse",)
+        for name in (
+            "relu",
+            "gelu",
+            "sigmoid",
+            "tanh",
+            "linear",
+            "leaky_relu",
+            "softmax",
+        ):
+            losses = (
+                ("mse", "bce", "cce") if name in ("sigmoid", "softmax") else ("mse",)
+            )
             for loss_name in losses:
                 with self.subTest(activation=name, loss=loss_name):
                     m = N(backend="python").dense(2, getattr(N.Activations, name))
@@ -137,8 +163,10 @@ class MlxBackendTests(unittest.TestCase):
         x = [[1, 1, 2], [2, 0, 1]]
         y = np.eye(4)[[[1, 2, 0], [0, 1, 2]]]
         mask = [[1, 1, 0], [0, 1, 1]]
-        a, b = [self.transformer().backend("mlx_cpu").optimizer(N.Optimizers.Adam())
-                for _ in range(2)]
+        a, b = [
+            self.transformer().backend("mlx_cpu").optimizer(N.Optimizers.Adam())
+            for _ in range(2)
+        ]
         for _ in range(3):
             expected = a.forward(x, padding_mask=mask)
             a.backward(y, N.Gradients.gradient_cce)
@@ -151,12 +179,15 @@ class MlxBackendTests(unittest.TestCase):
 
     def test_compiled_transformer_cpu_gpu_parity(self):
         import mlx.core as mx
+
         if not mx.is_available(mx.gpu):
             self.skipTest("MLX GPU unavailable")
         x = [[1, 1, 2], [2, 0, 1]]
         y = np.eye(4, dtype=np.float32)[[[1, 2, 0], [0, 1, 2]]]
-        cpu, gpu = [self.transformer().backend(backend).optimizer(N.Optimizers.Adam())
-                    for backend in ("mlx_cpu", "mlx_gpu")]
+        cpu, gpu = [
+            self.transformer().backend(backend).optimizer(N.Optimizers.Adam())
+            for backend in ("mlx_cpu", "mlx_gpu")
+        ]
         for mask in (None, [[1, 1, 0], [0, 1, 1]], None):
             a = cpu.step(x, y, N.Gradients.gradient_cce, padding_mask=mask)
             b = gpu.step(x, y, N.Gradients.gradient_cce, padding_mask=mask)
@@ -177,8 +208,12 @@ class MlxBackendTests(unittest.TestCase):
 
     def test_step_dropout_and_custom_fallback(self):
         for activation in (N.Activations.linear, lambda x: x):
-            a, b = [N("mlx_cpu", seed=7).dense(2, activation, N.Derivations.deriv_linear)
-                    .dropout(0.5) for _ in range(2)]
+            a, b = [
+                N("mlx_cpu", seed=7)
+                .dense(2, activation, N.Derivations.deriv_linear)
+                .dropout(0.5)
+                for _ in range(2)
+            ]
             x, y = [[1, 2], [3, 4]], [[1, 0], [0, 1]]
             for _ in range(2):
                 expected = a.forward(x)
@@ -188,6 +223,7 @@ class MlxBackendTests(unittest.TestCase):
 
     def test_dropout_seed_eval_and_device(self):
         import mlx.core as mx
+
         a = N(backend="mlx_cpu", seed=42).fit([[1] * 16]).dropout(0.5)
         b = N(backend=N.Backends.MLX_CPU, seed=42).fit([[1] * 16]).dropout(0.5)
         first = a.forward([[1] * 16])
@@ -231,14 +267,22 @@ class MlxBackendTests(unittest.TestCase):
             for data, mask in ((x, [0, 0]), ([x, x], [[0, 0], [1, 0]])):
                 prediction = m.forward(data, padding_mask=mask)
                 self.assertTrue(N.Math.finite(prediction))
-                self.assert_close(prediction if prediction.ndim == 2 else prediction[0], np.zeros((2, 4)))
-                m.backward(np.zeros(prediction.shape).tolist(), N.Gradients.gradient_mse)
+                self.assert_close(
+                    prediction if prediction.ndim == 2 else prediction[0],
+                    np.zeros((2, 4)),
+                )
+                m.backward(
+                    np.zeros(prediction.shape).tolist(), N.Gradients.gradient_mse
+                )
             original = m.forward(x, padding_mask=[1, 0])
-            self.assert_close(original, m.forward([x[0], [100, 200, 300, 400]], padding_mask=[1, 0]))
+            self.assert_close(
+                original, m.forward([x[0], [100, 200, 300, 400]], padding_mask=[1, 0])
+            )
 
     def test_backend_selection_and_unavailable_accelerators(self):
         import mlx.core as mx
-        for seed in (-1, True, 2 ** 32):
+
+        for seed in (-1, True, 2**32):
             with self.assertRaisesRegex(ValueError, "seed"):
                 N(backend="mlx_cpu", seed=seed)
         for backend in ("mlx", "mlx_invalid", "metal", "gpu"):

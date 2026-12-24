@@ -14,6 +14,9 @@ model.dense(
     derivative=None,
     bias=0,
     initialization=None,
+    kernel_regularizer=None,
+    bias_regularizer=None,
+    activity_regularizer=None,
 )
 ```
 
@@ -28,6 +31,9 @@ The method returns the model, so calls can be chained.
 | `derivative` | callable or `None` | Defaults to `N.Derivations.deriv_<activation name>` |
 | `bias` | finite number | Same initial bias for every neuron |
 | `initialization` | callable or `None` | `None`, `N.Initializations.kaiming`, `N.Initializations.glorot`, or a custom initializer |
+| `kernel_regularizer` | `N.Regularizers` factory result or `None` | Optional weight penalty |
+| `bias_regularizer` | `N.Regularizers` factory result or `None` | Optional bias penalty |
+| `activity_regularizer` | `N.Regularizers` factory result or `None` | Optional penalty on the output after activation |
 
 If `derivative` is omitted, the implementation looks up
 `getattr(N.Derivations, f"deriv_{activation_function.__name__}")`. Built-in activations resolve
@@ -194,6 +200,40 @@ print([int(row[0] >= 0.5) for row in model.forward(X)])
 
 The first dense layer receives width $D=2$ from `fit()` and produces $C=4$ features. The second
 receives $D=4$ and produces $C=1$. The sigmoid output pairs with BCE.
+
+## Dense regularization
+
+Use `N.Regularizers.l1(0.001)`, `N.Regularizers.l2(0.001)`, or combine both penalties.
+Each coefficient defaults to 0.01 when omitted from a factory and must be finite and
+nonnegative. All three penalties default to `None` and can be enabled independently.
+
+```python
+from lib.neurality import Neurality as N
+
+x, y = [[1, 0], [0, 1]], [[1], [0]]
+model = N().fit(x, y)
+model.dense(1, N.Activations.linear,
+            kernel_regularizer=N.Regularizers.l1_l2(l1=0.001, l2=0.01),
+            bias_regularizer=N.Regularizers.l2(0.001),
+            activity_regularizer=N.Regularizers.l1(0.0001))
+prediction = model.forward(x)
+total_loss = N.Loss.loss_mse(prediction, y) + model.regularization_loss()
+model.backward(y, N.Gradients.gradient_mse)
+```
+
+Each regularizer computes `l1 * sum(abs(v)) + l2 * sum(v ** 2)` for its own tensor.
+Weights and biases contribute once per layer. Activity penalties use the output after
+activation and are divided by the batch size (the first dimension). For a batch of
+sequences, the penalty sums over all positions in each sequence.
+
+Call `regularization_loss()` after `forward()` and before `backward()` so the parameters
+and activations come from the same pass. Activity penalties require a forward pass.
+The combined `step()` method discards the cached activations after training.
+Standalone loss functions report only the data loss.
+
+Both `backward()` and `step()` include the penalty gradients automatically, using
+`sign(0) = 0` for L1. Activity gradients propagate through the activation and into
+earlier layers. Saved models retain the coefficients.
 
 ## Behavior and constraints
 

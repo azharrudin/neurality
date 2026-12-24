@@ -69,7 +69,9 @@ the runtime backend.
 
 | Layer `type` | Configuration fields | Parameter fields |
 |---|---|---|
-| `dense` | none beyond `neurons` | `neurons` with `w`, `b`, `activation`, `derivative` |
+| `conv2d` | filter count, window, layout, groups, activation, derivative and regularizers | `w`, optional `b` |
+| `max_pooling2d`, `average_pooling2d`, `flatten` | window and layout for pooling, model-level `input_shape` for sample dimensions | none |
+| `dense` | optional `kernel_regularizer`, `bias_regularizer`, and `activity_regularizer` with `l1` and `l2` coefficients | `neurons` with `w`, `b`, `activation`, `derivative` |
 | `embedding` | `vocab_size`, `embedding_size` | `weights`, shape $(V,D)$ |
 | `positional_embedding` | `embedding_size`, `max_length` | `weights`, shape $(L_{\max},D)$ |
 | `norm` | `embedding_size`, `epsilon` | `gamma`, `beta`, each shape $(D,)$ |

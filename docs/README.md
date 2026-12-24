@@ -20,6 +20,7 @@ These guides describe the implementation in [`lib/neurality.py`](../lib/neuralit
 | Guide | Layer |
 |---|---|
 | [Layer overview](layers/README.md) | Common conventions and a comparison table |
+| [Image layers](layers/convolution.md) | Conv2D, pooling and flattening |
 | [Dense](layers/dense.md) | Fully connected layer and activation application |
 | [Embedding](layers/embedding.md) | Trainable token lookup table |
 | [Positional embedding](layers/positional-embedding.md) | Learned position vectors |

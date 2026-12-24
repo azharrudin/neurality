@@ -16,6 +16,8 @@ inference graph, and no branching syntax beyond residual start/end markers.
 
 | Guide | JSON `type` | Forward map | Last-dim output | Trainable parameters |
 |---|---|---|---|---|
+| [Conv2D](convolution.md) | `conv2d` | Spatial cross-correlation and activation | Filters in channels-last layout | Kernel and optional bias |
+| [Pooling and flattening](convolution.md) | `max_pooling2d`, `average_pooling2d`, `flatten` | Reduction or reshape | Varies | None |
 | [Dense](dense.md) | `dense` | $f(XW + \mathbf{1}b^\top)$ | $C$ | One $w$ and $b$ per neuron |
 | [Embedding](embedding.md) | `embedding` | $E[x]$ | $D$ | Table $E \in \mathbb{R}^{V \times D}$ |
 | [Positional embedding](positional-embedding.md) | `positional_embedding` | $h_t + P_t$ | unchanged | Table $P \in \mathbb{R}^{L_{\max} \times D}$ |

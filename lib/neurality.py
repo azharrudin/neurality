@@ -1,10 +1,31 @@
 from collections.abc import Mapping
 from copy import copy
+from dataclasses import asdict, dataclass
 from functools import wraps
 import json
 import math
 import random
 from enum import Enum
+
+
+def _window_pair(value, name):
+    if type(value) is int:
+        value = (value, value)
+    if (not isinstance(value, (tuple, list)) or len(value) != 2
+            or any(type(n) is not int or n <= 0 for n in value)):
+        raise ValueError(f"{name} must be a positive integer or a pair of positive integers")
+    return tuple(value)
+
+
+def _window_axis(size, kernel, stride, dilation, padding):
+    span = 1 + (kernel - 1) * dilation
+    if padding == "same":
+        length = (size + stride - 1) // stride
+        extra = max(0, (length - 1) * stride + span - size)
+        return length, (extra // 2, extra - extra // 2)
+    if size < span:
+        raise ValueError("window exceeds the input with valid padding")
+    return (size - span) // stride + 1, (0, 0)
 
 
 def _on_device(method):
@@ -507,6 +528,44 @@ class Neurality:
         def deriv_relu(x):
             return Neurality.Math.unary(x, lambda v: float(v > 0), lambda np, a: (a > 0).astype(a.dtype))
 
+    _regularizer_names = ("kernel_regularizer", "bias_regularizer", "activity_regularizer")
+
+    @dataclass(frozen=True)
+    class _Regularizer:
+        l1: float
+        l2: float
+
+        def __post_init__(self):
+            for value in (self.l1, self.l2):
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                    raise ValueError("regularization coefficients must be finite and nonnegative")
+
+        def __call__(self, weights):
+            if Neurality.Math.is_array(weights):
+                xp = Neurality.Math.namespace(weights)
+                return xp.sum(self.l1 * xp.abs(weights) + self.l2 * weights ** 2)
+            return sum(self.l1 * abs(w) + self.l2 * w ** 2 for w in Neurality.Math.flatten(weights))
+
+        def gradient(self, weights):
+            return Neurality.Math.unary(
+                weights,
+                lambda w: self.l1 * ((w > 0) - (w < 0)) + 2 * self.l2 * w,
+                lambda xp, w: self.l1 * xp.sign(w) + 2 * self.l2 * w,
+            )
+
+    class Regularizers:
+        @staticmethod
+        def l1(l1=0.01):
+            return Neurality._Regularizer(l1, 0.0)
+
+        @staticmethod
+        def l2(l2=0.01):
+            return Neurality._Regularizer(0.0, l2)
+
+        @staticmethod
+        def l1_l2(l1=0.01, l2=0.01):
+            return Neurality._Regularizer(l1, l2)
+
     class Initializations:
         @staticmethod
         def kaiming(fan_in, fan_out):
@@ -576,13 +635,16 @@ class Neurality:
             specs, names = [], []
             activations, derivatives = model._model_functions()
             for layer in model.layers:
+                if layer["type"] in model._spatial_types:
+                    return False  # Image layers use eager device operations.
                 if layer["type"] == "dense":
                     neuron = layer["neurons"][0]
                     f, df = neuron["f"], neuron["df"]
                     if (layer.get("custom") or f not in activations.values()
                             or df not in derivatives.values()):
                         return False
-                    specs.append({"type": "dense", "f": f, "df": df})
+                    specs.append({"type": "dense", "f": f, "df": df,
+                                  **{k: layer[k] for k in model._regularizer_names if k in layer}})
                     names.append(("w", "b"))
                 else:
                     keys = model._parameter_names(layer)
@@ -617,6 +679,8 @@ class Neurality:
                         y = z if spec["f"] is A.linear else spec["f"](z)
                         x = y.reshape(*x.shape[:-1], y.shape[-1])
                         cache = {"linear": z, "x": rows}
+                        if "activity_regularizer" in spec:
+                            cache["activity"] = x
                     elif kind == "residual_start":
                         residuals.append(x)
                     elif kind == "residual_end":
@@ -658,6 +722,7 @@ class Neurality:
                     spec, p, cache = specs[i], params[i], caches[i]
                     kind = spec["type"]
                     if kind == "dense":
+                        slope = None
                         delta = grad.reshape(cache["linear"].shape)
                         if i == len(specs) - 1 and (sigmoid or softmax):
                             pass  # Fused loss already returned the logit gradient.
@@ -665,8 +730,15 @@ class Neurality:
                             prob = A.softmax(cache["linear"])
                             delta = prob * (delta - (prob * delta).sum(-1, keepdims=True))
                         else:
-                            delta = delta * spec["df"](cache["linear"])
+                            slope = spec["df"](cache["linear"])
+                            delta = delta * slope
+                        if "activity_regularizer" in spec:
+                            delta = delta + model._activity_delta(spec, cache, slope)
                         grads = {"w": cache["x"].T @ delta, "b": delta.sum(0)}
+                        if "bias_regularizer" in spec:
+                            grads["b"] = grads["b"] + spec["bias_regularizer"].gradient(p["b"])
+                        if "kernel_regularizer" in spec:
+                            grads["w"] = grads["w"] + spec["kernel_regularizer"].gradient(p["w"])
                         grad = (delta @ p["w"].T).reshape(inputs[i].shape)
                     elif kind == "residual_end":
                         residuals.append(grad)
@@ -731,6 +803,7 @@ class Neurality:
         self.perceptrons = []
         self.layers = []
         self.INPUT_SIZE = 2
+        self._input_shape = ()
         self.HIDDEN_LAYER = 3
         self.OUTPUT = 1
         self._optimizer = self.Optimizers.SGD(learning_rate=0.1)
@@ -795,8 +868,9 @@ class Neurality:
         for layer in self.layers:
             if layer["type"] == "dense":
                 neurons = [dict(p, w=convert(p["w"]), b=float(p["b"])) for p in layer["neurons"]]
-                layer.clear()
-                layer.update(type="dense", neurons=neurons)
+                for key in ("w", "b", "custom"):
+                    layer.pop(key, None)
+                layer["neurons"] = neurons
                 if selected.is_mlx:
                     with self.Math.mlx().stream(selected_device):
                         self.MlxEngine.pack(layer)
@@ -820,8 +894,11 @@ class Neurality:
     def fit(self, data, target=None):
         data = self._array(data, self._backend)
         shape = self.Math.shape(data)
-        if len(shape) not in (2, 3) or not all(shape) or not self.Math.finite(data):
-            raise ValueError("data must be a non-empty finite matrix or batch of sequences")
+        if len(shape) not in (2, 3, 4) or not all(shape) or not self.Math.finite(data):
+            raise ValueError("data must be a non-empty finite matrix, sequence batch or image batch")
+        if any(l["type"] in self._spatial_types for l in self.layers) and shape[1:] != self._input_shape:
+            raise ValueError("data must match the original sample shape")
+        self._input_shape = shape[1:]
         self.INPUT_SIZE = shape[-1]
         self.data = data
         self.target = None if target is None else self._array(target, self._backend)
@@ -836,6 +913,8 @@ class Neurality:
 
     @staticmethod
     def _parameter_names(layer):
+        if layer["type"] == "conv2d":
+            return ("w", "b") if "b" in layer else ("w",)
         if layer["type"] == "embedding":
             return ("weights",)
         if layer["type"] == "attention":
@@ -861,6 +940,352 @@ class Neurality:
         if self._backend is self.Backends.NUMPY:
             return self.Math.numpy().random.randn(rows, columns) * scale
         return [[random.gauss(0, scale) for _ in range(columns)] for _ in range(rows)]
+
+    _spatial_types = ("conv2d", "max_pooling2d", "average_pooling2d", "flatten")
+
+    def _sample_shape(self):
+        """Infer per-sample dimensions, excluding the variable batch axis."""
+        shape = self._input_shape
+        for layer in self.layers:
+            if layer["type"] in self._spatial_types:
+                shape = layer["output_shape"]
+            elif layer["type"] == "dense":
+                shape = (*shape[:-1], len(layer["neurons"]))
+            elif layer["type"] == "embedding":
+                shape = (*shape, layer["embedding_size"])
+        return shape
+
+    def _window(self, kind, size, strides, padding, data_format, dilation_rate=1, filters=None):
+        shape = self._sample_shape()
+        if len(shape) != 3:
+            raise ValueError("Call fit with a 4D image batch before adding a 2D layer")
+        if data_format not in ("channels_first", "channels_last"):
+            raise ValueError("invalid data_format")
+        if padding not in ("same", "valid"):
+            raise ValueError("padding must be 'same' or 'valid'")
+        first = data_format == "channels_first"
+        h, w, c = (*shape[1:], shape[0]) if first else shape
+        kernel = _window_pair(size, "kernel_size" if filters else "pool_size")
+        strides = _window_pair(strides, "strides")
+        dilation = _window_pair(dilation_rate, "dilation_rate")
+        if max(strides) > 1 and max(dilation) > 1:
+            raise ValueError("strides and dilation_rate cannot both exceed one")
+        oh, ph = _window_axis(h, kernel[0], strides[0], dilation[0], padding)
+        ow, pw = _window_axis(w, kernel[1], strides[1], dilation[1], padding)
+        channels = filters or c
+        return dict(type=kind, kernel_size=kernel, strides=strides, padding=padding,
+                    data_format=data_format, dilation_rate=dilation, pads=(ph, pw),
+                    input_shape=(h, w, c), spatial=(oh, ow), embedding_size=channels,
+                    output_shape=(channels, oh, ow) if first else (oh, ow, channels))
+
+    @_on_device
+    def conv2d(self, filters, kernel_size, strides=(1, 1), padding="valid",
+               data_format="channels_last", dilation_rate=(1, 1), groups=1,
+               activation_function=None, derivative=None, use_bias=True, bias=0,
+               initialization=None, kernel_regularizer=None, bias_regularizer=None,
+               activity_regularizer=None, kernel_constraint=None, bias_constraint=None):
+        if any(type(v) is not int or v <= 0 for v in (filters, groups)):
+            raise ValueError("filters and groups must be positive integers")
+        layer = self._window("conv2d", kernel_size, strides, padding, data_format, dilation_rate, filters)
+        channels = layer["input_shape"][-1]
+        if channels % groups or filters % groups:
+            raise ValueError("groups must divide input channels and filters")
+        if type(use_bias) is not bool or not math.isfinite(bias):
+            raise ValueError("use_bias must be boolean and bias finite")
+        f = self.Activations.linear if activation_function is None else activation_function
+        if derivative is None:
+            derivative = getattr(self.Derivations, "deriv_" + getattr(f, "__name__", ""), None)
+        if not callable(f) or not callable(derivative):
+            raise TypeError("provide an activation and its derivative")
+        layer.update(groups=groups, f=f, df=derivative)
+        for name, reg in zip(self._regularizer_names, (kernel_regularizer, bias_regularizer, activity_regularizer)):
+            if reg is not None:
+                if not isinstance(reg, self._Regularizer):
+                    raise TypeError(f"{name} must be created by Neurality.Regularizers")
+                layer[name] = reg
+        for name, fn in (("kernel_constraint", kernel_constraint), ("bias_constraint", bias_constraint)):
+            if fn is not None:
+                if not callable(fn):
+                    raise TypeError(f"{name} must be callable")
+                layer[name] = fn
+        if not use_bias and (bias_constraint is not None or bias_regularizer is not None):
+            raise ValueError("bias regularization and constraints require use_bias=True")
+        fan = math.prod(layer["kernel_size"]) * (channels // groups)
+        fan_out = math.prod(layer["kernel_size"]) * filters
+        if initialization is None or initialization in (self.Initializations.glorot, self.Initializations.kaiming):
+            scale = math.sqrt(2 / (fan if initialization is self.Initializations.kaiming else fan + fan_out))
+            weights = self._random_matrix(fan, filters, scale)
+        else:
+            weights = self._array([initialization(fan, fan_out) for _ in range(filters)])
+            if self.Math.shape(weights) != (filters, fan) or not self.Math.finite(weights):
+                raise ValueError("initializer must return one finite vector of length fan_in per filter")
+            weights = self.Math.transpose(weights)
+        layer["w"] = self.Math.reshape(weights, (*layer["kernel_size"], channels // groups, filters))
+        if use_bias:
+            layer["b"] = self._array([float(bias)] * filters)
+        self.layers.append(layer)
+        return self
+
+    def max_pooling2d(self, pool_size=(2, 2), strides=None, padding="valid", data_format="channels_last"):
+        self.layers.append(self._window("max_pooling2d", pool_size, pool_size if strides is None else strides,
+                                        padding, data_format))
+        return self
+
+    def average_pooling2d(self, pool_size=(2, 2), strides=None, padding="valid", data_format="channels_last"):
+        self.layers.append(self._window("average_pooling2d", pool_size, pool_size if strides is None else strides,
+                                        padding, data_format))
+        return self
+
+    def flatten(self):
+        shape = self._sample_shape()
+        if not self._input_shape:
+            raise ValueError("Call fit before flatten")
+        size = math.prod(shape)
+        self.layers.append(dict(type="flatten", embedding_size=size, output_shape=(size,)))
+        return self
+
+    @staticmethod
+    def _offsets(layer):
+        kh, kw = layer["kernel_size"]
+        dh, dw = layer["dilation_rate"]
+        for i in range(kh):
+            for j in range(kw):
+                yield i * dh, j * dw
+
+    def _layout(self, x, layer, to_last):
+        if layer["data_format"] == "channels_last":
+            return x
+        if self.Math.is_array(x):
+            return x.transpose(0, 2, 3, 1) if to_last else x.transpose(0, 3, 1, 2)
+        if to_last:
+            return [[[list(pixel) for pixel in zip(*row)] for row in zip(*sample)] for sample in x]
+        channels = len(x[0][0][0])
+        return [[[[pixel[c] for pixel in row] for row in sample] for c in range(channels)] for sample in x]
+
+    def _spatial_forward(self, layer, x):
+        shape = self.Math.shape(x)
+        if layer["type"] == "flatten":
+            return self.Math.reshape(x, (shape[0], layer["embedding_size"])), {"shape": shape}
+        x = self._layout(x, layer, True)
+        if self.Math.shape(x)[1:] != layer["input_shape"]:
+            raise ValueError("image shape does not match layer input")
+        if self.Math.is_array(x):
+            result, cache = self._array_windows(layer, x)
+        else:
+            result, cache = self._python_windows(layer, x)
+        if layer["type"] == "conv2d":
+            if "b" in layer:
+                result = self.Math.add_bias(result, layer["b"])
+            cache["linear"] = result
+            result = layer["f"](result)
+        out = self.Math.reshape(result, (shape[0], *layer["spatial"], layer["embedding_size"]))
+        if "activity_regularizer" in layer:
+            cache["activity"] = out
+        return self._layout(out, layer, False), cache
+
+    def _spatial_backward(self, layer, cache, gradient):
+        if layer["type"] == "flatten":
+            return self.Math.reshape(gradient, cache["shape"]), {}
+        grad = self.Math.rows(self._layout(gradient, layer, True))
+        updates = {}
+        if layer["type"] == "conv2d":
+            if "activity_regularizer" in layer:
+                output = cache["activity"]
+                extra = layer["activity_regularizer"].gradient(self.Math.rows(output))
+                grad = self.Math.add(grad, self.Math.div(extra, len(output)))
+            if layer["f"] is self.Activations.softmax and layer["df"] is self.Derivations.deriv_softmax:
+                prob = layer["f"](cache["linear"])
+                if self.Math.is_array(prob):
+                    grad = prob * (grad - (grad * prob).sum(-1, keepdims=True))
+                else:
+                    grad = self._softmax_product(prob, grad)
+            else:
+                grad = self.Math.mul(grad, layer["df"](cache["linear"]))
+            if "b" in layer:
+                updates["b"] = grad.sum(0) if self.Math.is_array(grad) else list(map(sum, zip(*grad)))
+        if self.Math.is_array(grad):
+            dx = self._array_fold(layer, cache, grad, updates)
+        else:
+            dx = self._python_fold(layer, cache, grad, updates)
+        for field, key in (("w", "kernel_regularizer"), ("b", "bias_regularizer")):
+            if key in layer:
+                updates[field] = self.Math.add(updates[field], layer[key].gradient(layer[field]))
+        return self._layout(dx, layer, False), updates
+
+    def _slices(self, layer):
+        oh, ow = layer["spatial"]
+        sy, sx = layer["strides"]
+        for y, x in self._offsets(layer):
+            yield slice(y, y + oh * sy, sy), slice(x, x + ow * sx, sx)
+
+    def _array_windows(self, layer, x):
+        """Stack strided views, keeping window positions in row-major order."""
+        xp = self.Math.namespace(x)
+        n, h, w, c = x.shape
+        pads = [(0, 0), *layer["pads"], (0, 0)]
+        maximum = layer["type"] == "max_pooling2d"
+        padded = xp.pad(x, pads, constant_values=-math.inf if maximum else 0)
+        slices = list(self._slices(layer))
+        patches = xp.stack([padded[:, y, z, :] for y, z in slices], axis=-2)
+        patches = patches.reshape(-1, len(slices), c)
+        cache = {"shape": padded.shape}
+        if maximum:
+            cache["indices"] = xp.argmax(patches, axis=1)
+            return xp.max(patches, axis=1), cache
+        if layer["type"] == "average_pooling2d":
+            valid = xp.pad(xp.ones((1, h, w, 1), dtype=x.dtype), pads)
+            counts = sum(valid[:, y, z, :] for y, z in slices)
+            cache["counts"] = counts
+            summed = patches.sum(1).reshape(n, *layer["spatial"], c)
+            return (summed / counts).reshape(-1, c), cache
+        groups = layer["groups"]
+        weights = layer["w"].reshape(-1, layer["embedding_size"])
+        parts = [part.reshape(len(patches), -1) for part in xp.split(patches, groups, axis=2)]
+        cache["parts"] = parts
+        products = [a @ b for a, b in zip(parts, xp.split(weights, groups, axis=1))]
+        return xp.concatenate(products, axis=1), cache
+
+    def _array_fold(self, layer, cache, grad, updates):
+        xp = self.Math.namespace(grad)
+        n, _, _, c = cache["shape"]
+        oh, ow = layer["spatial"]
+        if "parts" in cache:
+            groups = layer["groups"]
+            weights = layer["w"].reshape(-1, layer["embedding_size"])
+            pieces = xp.split(grad, groups, axis=1)
+            dw = [a.T @ g for a, g in zip(cache["parts"], pieces)]
+            updates["w"] = xp.concatenate(dw, axis=1).reshape(layer["w"].shape)
+            dx = [(g @ b.T).reshape(len(grad), -1, c // groups)
+                  for g, b in zip(pieces, xp.split(weights, groups, axis=1))]
+            dx = xp.concatenate(dx, axis=2)
+        elif "counts" in cache:
+            share = grad.reshape(n, oh, ow, c) / cache["counts"]
+        # Accumulate overlapping windows before removing padding.
+        result = xp.zeros(cache["shape"], dtype=grad.dtype)
+        for k, (y, x) in enumerate(self._slices(layer)):
+            if "parts" in cache:
+                contribution = dx[:, k, :].reshape(n, oh, ow, c)
+            elif "indices" in cache:
+                contribution = (grad * (cache["indices"] == k)).reshape(n, oh, ow, c)
+            else:
+                contribution = share
+            result[:, y, x, :] += contribution
+        top, left = (p[0] for p in layer["pads"])
+        h, w, _ = layer["input_shape"]
+        return result[:, top:top+h, left:left+w, :]
+
+    def _positions(self, layer, batch):
+        h, w, _ = layer["input_shape"]
+        oh, ow = layer["spatial"]
+        sy, sx = layer["strides"]
+        top, left = (p[0] for p in layer["pads"])
+        offsets = list(self._offsets(layer))
+        for b in range(batch):
+            for i in range(oh):
+                for j in range(ow):
+                    positions = []
+                    for k, (dy, dx) in enumerate(offsets):
+                        y, x = i * sy + dy - top, j * sx + dx - left
+                        if 0 <= y < h and 0 <= x < w:
+                            positions.append((k, y, x))
+                    yield b, positions
+
+    def _python_windows(self, layer, x):
+        c = layer["input_shape"][-1]
+        f = layer["embedding_size"]
+        groups = layer.get("groups", 1)
+        width = c // groups
+        outputs = []
+        if "w" in layer:
+            weights = [row for plane in layer["w"] for row in plane]
+        for b, positions in self._positions(layer, len(x)):
+            if "w" in layer:
+                out = [0.0] * f
+                for k, y, z in positions:
+                    for j in range(f):
+                        start = (j // (f // groups)) * width
+                        out[j] += sum(x[b][y][z][start+t] * weights[k][t][j] for t in range(width))
+            else:
+                channels = zip(*(x[b][y][z] for _, y, z in positions))
+                if layer["type"] == "max_pooling2d":
+                    out = [max(values) for values in channels]
+                else:
+                    out = [sum(values) / len(values) for values in channels]
+            outputs.append(out)
+        return outputs, {"x": x}
+
+    def _python_fold(self, layer, cache, grad, updates):
+        x = cache["x"]
+        dx = self.Math.unary(x, lambda _: 0.0)
+        c = layer["input_shape"][-1]
+        if "w" in layer:
+            updates["w"] = self.Math.unary(layer["w"], lambda _: 0.0)
+            weights = [row for plane in layer["w"] for row in plane]
+            dw = [row for plane in updates["w"] for row in plane]
+            width = c // layer["groups"]
+        for (b, positions), row in zip(self._positions(layer, len(x)), grad):
+            for j, g in enumerate(row):
+                if "w" in layer:
+                    start = (j // (len(row) // layer["groups"])) * width
+                    for k, y, z in positions:
+                        for t in range(width):
+                            dx[b][y][z][start+t] += g * weights[k][t][j]
+                            dw[k][t][j] += g * x[b][y][z][start+t]
+                elif layer["type"] == "max_pooling2d":
+                    _, y, z = max(positions, key=lambda p: x[b][p[1]][p[2]][j])
+                    dx[b][y][z][j] += g
+                else:
+                    for _, y, z in positions:
+                        dx[b][y][z][j] += g / len(positions)
+        return dx
+
+    def _save_spatial(self, layer, activations, derivatives):
+        saved = {"type": layer["type"]}
+        if layer["type"] == "flatten":
+            return saved
+        saved.update({k: layer[k] for k in ("kernel_size", "strides", "padding", "data_format")})
+        if layer["type"] == "conv2d":
+            if "kernel_constraint" in layer or "bias_constraint" in layer:
+                raise ValueError("custom convolution constraints cannot be serialized")
+            for field, functions in (("f", activations), ("df", derivatives)):
+                saved[field] = next((k for k, fn in functions.items() if fn is layer[field]), None)
+                if saved[field] is None:
+                    raise ValueError("save requires built-in convolution activations and derivatives")
+            saved.update(filters=layer["embedding_size"], groups=layer["groups"],
+                         dilation_rate=layer["dilation_rate"], use_bias="b" in layer)
+            saved.update({k: self.Math.tolist(layer[k]) for k in self._parameter_names(layer)})
+            saved.update({k: vars(layer[k]) for k in self._regularizer_names if k in layer})
+        return saved
+
+    def _load_spatial(self, saved, activations, derivatives):
+        kind = saved["type"]
+        if kind == "flatten":
+            self.flatten()
+            return
+        args = [saved[k] for k in ("kernel_size", "strides", "padding", "data_format")]
+        if kind != "conv2d":
+            self.layers.append(self._window(kind, *args))
+            return
+        filters, groups = saved["filters"], saved["groups"]
+        if any(type(v) is not int or v <= 0 for v in (filters, groups)) or type(saved["use_bias"]) is not bool:
+            raise ValueError("invalid convolution configuration")
+        layer = self._window(kind, *args, saved["dilation_rate"], filters)
+        channels = layer["input_shape"][-1]
+        if channels % groups or filters % groups:
+            raise ValueError("invalid convolution groups")
+        layer.update(groups=groups, f=activations[saved["f"]], df=derivatives[saved["df"]])
+        shapes = {"w": (*layer["kernel_size"], channels // groups, filters)}
+        if saved["use_bias"]:
+            shapes["b"] = (filters,)
+        elif "bias_regularizer" in saved or "b" in saved:
+            raise ValueError("unexpected convolution bias")
+        for name, shape in shapes.items():
+            value = self._array(saved[name])
+            if self.Math.shape(value) != shape or not self.Math.finite(value):
+                raise ValueError("invalid convolution parameter shape or values")
+            layer[name] = value
+        layer.update({k: self._Regularizer(**saved[k]) for k in self._regularizer_names if k in saved})
+        self.layers.append(layer)
 
     def embedding(self, vocab_size, embedding_size):
         if self.layers:
@@ -983,11 +1408,17 @@ class Neurality:
                         raise ValueError("save only supports built-in Neurality activations and derivatives")
                     neurons.append({"w": self.Math.tolist(neuron["w"]), "b": float(neuron["b"]),
                                     "activation": activation, "derivative": derivative})
-                layers.append({"type": "dense", "neurons": neurons})
+                saved = {"type": "dense", "neurons": neurons}
+                saved.update({k: asdict(layer[k]) for k in self._regularizer_names if k in layer})
+                layers.append(saved)
+            elif layer["type"] in self._spatial_types:
+                layers.append(self._save_spatial(layer, activations, derivatives))
             else:
                 layers.append({name: self.Math.tolist(value) if name in self._parameter_names(layer) else value
                                for name, value in layer.items()})
         payload = {"format": "neurality", "version": 2, "input_size": self.INPUT_SIZE, "layers": layers}
+        if any(l["type"] in self._spatial_types for l in self.layers):
+            payload["input_shape"] = list(self._input_shape)
         self._from_model_dict(payload, backend=self._backend)
         serialized = json.dumps(payload, indent=2, allow_nan=False)
         with open(path, "w", encoding="utf-8") as file:
@@ -1011,6 +1442,12 @@ class Neurality:
                 raise ValueError("layers must be a list")
             model = cls(backend=backend, seed=seed)
             model.INPUT_SIZE = payload["input_size"]
+            if "input_shape" in payload:
+                shape = tuple(payload["input_shape"])
+                if (len(shape) not in (1, 2, 3) or shape[-1] != model.INPUT_SIZE
+                        or any(type(n) is not int or n <= 0 for n in shape)):
+                    raise ValueError("invalid input_shape")
+                model._input_shape = shape
             activations, derivatives = cls._model_functions()
             for i, saved in enumerate(payload["layers"]):
                 if payload["version"] == 1:
@@ -1030,7 +1467,10 @@ class Neurality:
                                         "df": derivatives[neuron["derivative"]], "id": f"P-{i}-{j}"})
                     if any(p["f"] is not neurons[0]["f"] for p in neurons):
                         raise ValueError("all neurons in a layer must use the same activation")
-                    model._append_dense(neurons)
+                    regularizers = {k: cls._Regularizer(**saved[k]) for k in cls._regularizer_names if k in saved}
+                    model._append_dense(neurons, **regularizers)
+                elif kind in model._spatial_types:
+                    model._load_spatial(saved, activations, derivatives)
                 elif kind in ("residual_start", "residual_end"):
                     if saved["embedding_size"] != size:
                         raise ValueError("invalid residual feature size")
@@ -1093,7 +1533,13 @@ class Neurality:
 
     @_on_device
     def dense(self, number, activation_function, derivative=None, bias=0,
-                   initialization=None):
+              initialization=None, kernel_regularizer=None, bias_regularizer=None, activity_regularizer=None):
+        regularizers = {}
+        for name, reg in zip(self._regularizer_names, (kernel_regularizer, bias_regularizer, activity_regularizer)):
+            if reg is not None:
+                if not isinstance(reg, self._Regularizer):
+                    raise TypeError(f"{name} must be created by Neurality.Regularizers or be None")
+                regularizers[name] = reg
         if initialization is not None and not callable(initialization):
             raise TypeError("initialization must be callable or None")
         if type(number) is not int or number <= 0:
@@ -1118,7 +1564,7 @@ class Neurality:
             biases = self._array([bias] * number)
             neurons = [{"id": f"P-{layer_id}-{j}", "f": activation_function, "df": derivative}
                        for j in range(number)]
-            return self._append_dense(neurons, weights, biases)
+            return self._append_dense(neurons, weights, biases, **regularizers)
 
         layer = []
         for x in range(number):
@@ -1139,10 +1585,45 @@ class Neurality:
                 "df": derivative,
                 "id": f"P-{layer_id}-{x}"
             })
-        return self._append_dense(layer)
+        return self._append_dense(layer, **regularizers)
 
-    def _append_dense(self, neurons, weights=None, biases=None):
-        layer = {"type": "dense", "neurons": neurons}
+    @_on_device
+    def regularization_loss(self):
+        """Sum dense and convolution penalties after forward and before updating parameters."""
+        total = 0.0
+        for i, layer in enumerate(self.layers):
+            if "activity_regularizer" in layer:
+                if not hasattr(self, "_caches") or i >= len(self._caches) or "activity" not in self._caches[i]:
+                    raise ValueError("Call forward before computing activity regularization")
+                activity = self._caches[i]["activity"]
+                total = total + layer["activity_regularizer"](activity) / len(activity)
+            if "bias_regularizer" in layer:
+                biases = layer["b"] if "b" in layer else [p["b"] for p in layer["neurons"]]
+                total = total + layer["bias_regularizer"](biases)
+            regularizer = layer.get("kernel_regularizer")
+            if regularizer is not None:
+                weights = layer["w"] if "w" in layer else self.Math.stack_columns(
+                    [p["w"] for p in layer["neurons"]])
+                total = total + regularizer(weights)
+        return float(total)
+
+    def _activity_delta(self, layer, cache, slope):
+        # Fused losses already supply dL/dz. Transform only the activity penalty from dL/da.
+        activity = cache["activity"]
+        rows = self.Math.rows(activity)
+        grad = self.Math.div(layer["activity_regularizer"].gradient(rows), len(activity))
+        if slope is None:
+            # Only softmax and fused sigmoid/BCE skip the elementwise slope.
+            neuron = layer["neurons"][0] if "neurons" in layer else layer
+            if neuron["f"] is self.Activations.softmax:
+                if self.Math.is_array(rows):
+                    return rows * (grad - (rows * grad).sum(-1, keepdims=True))
+                return self._softmax_product(rows, grad)
+            slope = self.Math.mul(rows, self.Math.sub(1, rows))
+        return self.Math.mul(grad, slope)
+
+    def _append_dense(self, neurons, weights=None, biases=None, **regularizers):
+        layer = {"type": "dense", "neurons": neurons, **regularizers}
         if self._backend.is_mlx:
             with self.Math.mlx().stream(self.device):
                 self.MlxEngine.pack(layer, weights, biases)
@@ -1164,7 +1645,11 @@ class Neurality:
             output = output[None, :] if self._backend.is_mlx else self._array([self.Math.tolist(output)])
         shape = self.Math.shape(output)
         embedding_input = bool(self.layers and self.layers[0]["type"] == "embedding")
-        if (len(shape) not in (2, 3) or not all(shape) or not self.Math.finite(output)
+        if any(l["type"] in self._spatial_types for l in self.layers) and shape[1:] != self._input_shape:
+            raise ValueError("data must match the original sample shape")
+        if len(shape) == 4 and padding_mask is not None:
+            raise ValueError("sequence padding masks are not supported for images")
+        if (len(shape) not in (2, 3, 4) or not all(shape) or not self.Math.finite(output)
                 or (embedding_input and len(shape) != 2)
                 or (not embedding_input and shape[-1] != self.INPUT_SIZE)):
             raise ValueError("data must be finite and match the model input shape")
@@ -1189,9 +1674,66 @@ class Neurality:
                 raise ValueError("token IDs must be integers in [0, vocab_size)")
         return output, masks, training
 
+    def _log_forward(self, training):
+        mode = "Training" if training else "Inference"
+        print(f"Neurality | Forward Pass | {self._backend.name} | {mode}")
+        names = {"conv2d": "Conv2D", "max_pooling2d": "MaxPooling2D",
+                 "average_pooling2d": "AveragePooling2D", "norm": "LayerNorm",
+                 "multihead_attention": "MultiHeadAttention"}
+        # Each cached input is also the preceding layer's output.
+        for index, layer in enumerate(self.layers, 1):
+            kind = layer["type"]
+            value = self.layer_inputs[index] if index < len(self.layers) else self.output
+            shape = self.Math.shape(value)
+            print(f"\n[{index:02d}] {names.get(kind, kind.replace('_', ' ').title())}")
+            fields = [("Input", self.Math.shape(self.layer_inputs[index - 1]))]
+            if "kernel_size" in layer:
+                if kind == "conv2d":
+                    fields.append(("Kernel", self.Math.shape(layer["w"])))
+                else:
+                    fields.append(("Pool size", layer["kernel_size"]))
+                fields.extend([("Stride", layer["strides"]), ("Padding", layer["padding"])])
+            if kind == "dropout":
+                fields.append(("Rate", layer["rate"]))
+            activation = layer["neurons"][0]["f"] if kind == "dense" else layer.get("f")
+            if activation is not None:
+                name = getattr(activation, "__name__", type(activation).__name__)
+                fields.append(("Activation", "ReLU" if name == "relu" else name.capitalize()))
+            fields.append(("Output", shape))
+            for label, item in fields:
+                print(f" ├── {label:<12}{item}")
+
+            if self.Math.is_array(value):
+                xp = self.Math.namespace(value)
+                flat = value.reshape(-1)
+                stats = [float(fn(flat)) for fn in (xp.min, xp.max, xp.mean, xp.std)]
+                preview = flat[:5].tolist()
+            else:
+                flat = self.Math.flatten(value)
+                mean = sum(flat) / len(flat)
+                std = math.sqrt(sum((x - mean) ** 2 for x in flat) / len(flat))
+                stats = [min(flat), max(flat), mean, std]
+                preview = flat[:5]
+            print(" ├── Statistics")
+            for label, number in zip(("Min", "Max", "Mean", "Std"), stats):
+                branch = "└" if label == "Std" else "├"
+                print(f" │   {branch}── {label:<8}{number:.6f}")
+            snippet = ", ".join(f"{x:.4f}" for x in preview)
+            suffix = ", ..." if math.prod(shape) > 5 else ""
+            print(f" └── Preview     [{snippet}{suffix}]")
+
     @_on_device
-    def forward(self, data, padding_mask=None, training=None):
+    def forward(self, data, padding_mask=None, training=None, *, verbose=False):
+        """Run a forward pass and optionally print per-layer output statistics."""
+        if type(verbose) is not bool:
+            raise ValueError("verbose must be a boolean")
         output, masks, training = self._prepare_input(data, padding_mask, training)
+        result = self._forward(output, masks, training)
+        if verbose:
+            self._log_forward(training)
+        return result
+
+    def _forward(self, output, masks, training):
         engine = self._mlx_engine
         self._engine_pass = engine is not None and engine.prepare()
         if self._engine_pass:
@@ -1206,7 +1748,10 @@ class Neurality:
             self.layer_inputs.append(output)
             shape = self.Math.shape(output)
             kind = layer["type"]
-            if self._backend.is_mlx and kind in (
+            if kind in self._spatial_types:
+                output, cache = self._spatial_forward(layer, output)
+                linear = cache.get("linear")
+            elif self._backend.is_mlx and kind in (
                     "embedding", "positional_embedding", "norm", "attention", "multihead_attention"):
                 output, cache = self._mlx_forward_layer(layer, output, masks)
                 linear = None
@@ -1304,6 +1849,8 @@ class Neurality:
                 result = self._array(neurons[0]["f"](linear), self._backend)
                 output = self._restore_rows(result, shape)
                 cache = {"x": x, "shape": shape, "linear": linear}
+                if "activity_regularizer" in layer:
+                    cache["activity"] = output
             self.layer_linear.append(linear)
             self._caches.append(cache)
         self.output = output
@@ -1386,7 +1933,10 @@ class Neurality:
         residual_gradients = []
         for i in reversed(range(len(self.layers))):
             layer, cache = self.layers[i], self._caches[i]
-            if self._backend.is_mlx and layer["type"] in (
+            if layer["type"] in self._spatial_types:
+                gradient, updates = self._spatial_backward(layer, cache, gradient)
+                parameters.extend(((i, name), layer, name, value) for name, value in updates.items())
+            elif self._backend.is_mlx and layer["type"] in (
                     "embedding", "positional_embedding", "norm", "attention", "multihead_attention"):
                 gradient, updates = self._mlx_backward_layer(layer, cache, gradient)
                 parameters.extend(((i, name), layer, name, value) for name, value in updates.items())
@@ -1394,6 +1944,7 @@ class Neurality:
                 neurons = layer["neurons"]
                 gradient = self.Math.rows(gradient)
                 weights = self.Math.stack_columns([p["w"] for p in neurons])
+                derivative = None
                 if sigmoid_bce and i == len(self.layers) - 1:
                     delta = gradient
                 elif (neurons[0]["f"] is self.Activations.softmax
@@ -1415,12 +1966,19 @@ class Neurality:
                 else:
                     derivative = self.Math.stack_columns([p["df"](self.Math.column(cache["linear"], j)) for j, p in enumerate(neurons)])
                     delta = self.Math.mul(gradient, derivative)
+                if "activity_regularizer" in layer:
+                    extra = self._activity_delta(layer, cache, derivative)
+                    delta = self.Math.add(delta, extra)
                 dw = self.Math.matmul(self.Math.transpose(cache["x"]), delta)
+                if "kernel_regularizer" in layer:
+                    dw = self.Math.add(dw, layer["kernel_regularizer"].gradient(weights))
                 gradient = self._restore_rows(self.Math.matmul(delta, self.Math.transpose(weights)), cache["shape"])
                 for j, neuron in enumerate(neurons):
                     parameters.append(((i, j, "w"), neuron, "w", self.Math.column(dw, j)))
                     db = (self.Math.mlx().sum(delta[:, j]) if self._backend.is_mlx
                           else sum(self.Math.column(delta, j)))
+                    if "bias_regularizer" in layer:
+                        db += layer["bias_regularizer"].gradient(neuron["b"])
                     parameters.append(((i, j, "b"), neuron, "b", db))
             elif layer["type"] == "residual_end":
                 residual_gradients.append(gradient)
@@ -1504,6 +2062,14 @@ class Neurality:
                         dw[token] = self.Math.add(dw[token], values)
                 parameters.append(((i, "weights"), layer, "weights", self._array(dw, self._backend)))
         self._optimizer.step(parameters, learning_rate=learning_rate)
+        for layer in self.layers:
+            if layer["type"] == "conv2d":
+                for field, key in (("w", "kernel_constraint"), ("b", "bias_constraint")):
+                    if key in layer:
+                        value = self._array(layer[key](layer[field]))
+                        if self.Math.shape(value) != self.Math.shape(layer[field]) or not self.Math.finite(value):
+                            raise ValueError(f"{key} must preserve shape and return finite values")
+                        layer[field] = value
         if self._backend.is_mlx:
             self.Math.mlx().eval([obj[name] for _, obj, name, _ in parameters], self._optimizer.state)
         return self

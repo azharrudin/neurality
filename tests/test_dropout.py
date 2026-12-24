@@ -23,8 +23,14 @@ class DropoutTests(unittest.TestCase):
             random.seed(0)
             data = [[1.0] * 10 for _ in range(10)]
             model = N(backend=backend).fit(data).dropout(0.9)
-            values = [value for row in N.Math.tolist(model.forward(data, training=True)) for value in row]
-            self.assertTrue(all(abs(value) < 1e-12 or abs(value - 10.0) < 1e-12 for value in values))
+            values = [
+                value
+                for row in N.Math.tolist(model.forward(data, training=True))
+                for value in row
+            ]
+            self.assertTrue(
+                all(abs(value) < 1e-12 or abs(value - 10.0) < 1e-12 for value in values)
+            )
             self.assertTrue(any(abs(value) < 1e-12 for value in values))
             self.assertTrue(any(abs(value - 10.0) < 1e-12 for value in values))
 
@@ -41,11 +47,15 @@ class DropoutTests(unittest.TestCase):
             model.forward(data)
             mask = N.Math.tolist(model._caches[1]["mask"])
             weights = N.Math.tolist(model.layers[0]["neurons"][0]["w"])
-            dense = [sum(value * weight for value, weight in zip(row, weights)) for row in data]
+            dense = [
+                sum(value * weight for value, weight in zip(row, weights))
+                for row in data
+            ]
             masked = [dense[row] * mask[row][0] for row in range(len(data))]
             gradient = [masked[row] * mask[row][0] for row in range(len(data))]
             expected = [
-                weights[index] - sum(data[row][index] * gradient[row] for row in range(len(data)))
+                weights[index]
+                - sum(data[row][index] * gradient[row] for row in range(len(data)))
                 for index in range(len(weights))
             ]
             model.backward(target, N.Gradients.gradient_mse, learning_rate=1.0)

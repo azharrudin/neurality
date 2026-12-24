@@ -106,7 +106,7 @@ arbitrary datasets.
 
 ## Scope and extension points
 
-Neurality is an educational implementation. It supports optional [MLX device execution](mlx.md) and has no convolution/recurrent
+Neurality is an educational implementation. It supports optional [MLX device execution](mlx.md) and has no recurrent
 layers, general autodiff graph, built-in trainer, early stopping, tokenizer, or integrated
 masked-loss API. Pure Python support does not establish MicroPython or microcontroller
 compatibility.

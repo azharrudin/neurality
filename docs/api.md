@@ -18,7 +18,7 @@ Everything is nested inside the `Neurality` class. There is no module-level `Bac
 | `model.fit(data, target=None)` | Stores data/target and sets the input feature count from the last dimension. Returns the model. Does not train. |
 | `model.backend(backend)` | Converts data and parameters to the selected backend, resets optimizer state, and clears forward caches. Returns the model. |
 | `model.optimizer(optimizer)` | Copies optimizer configuration and starts with fresh optimizer state. Returns the model. |
-| `model.forward(data, padding_mask=None, training=None)` | Returns predictions and replaces all forward caches. `training` overrides the model mode for this call. |
+| `model.forward(data, padding_mask=None, training=None, *, verbose=False)` | Returns predictions and replaces all forward caches. `training` overrides the model mode for this call. Set `verbose=True` to print layer settings, input and output shapes, output statistics and up to five output values per layer. |
 | `model.backward(target, gradient_function, learning_rate=None)` | Computes gradients and immediately applies one optimizer update. Returns the model. |
 | `model.step(data, target, gradient_function, learning_rate=None, *, padding_mask=None)` | Runs one training pass and update, returning predictions from before the update. Uses training mode for this call and clears forward caches. |
 | `model.train(mode=True)` | Sets training mode. Dropout is active only in training mode. Returns the model. |
@@ -57,7 +57,7 @@ the same backend. Avoid it inside a training loop.
 model.fit(data, target=None)
 ```
 
-- `data` must be a non-empty, finite matrix of rank 2 or 3.
+- `data` must be a non-empty, finite tensor of rank 2, 3 or 4.
 - `INPUT_SIZE` is set from `data.shape[-1]`.
 - For dense models, call `fit()` before adding layers when the input width is not the default
   of 2.
@@ -69,6 +69,7 @@ model.fit(data, target=None)
 | Pipeline | Input | Output |
 |---|---|---|
 | Dense, one sample | $(D,)$ | $(1,C)$ |
+| Conv2D, default layout | (B,H,W,C) | (B,H_out,W_out,filters) |
 | Dense batch | $(B,D)$ | $(B,C)$ |
 | Dense over sequences | $(B,T,D)$ | $(B,T,C)$ |
 | Token embedding | $(T,)$ or $(B,T)$ | $(1,T,D)$ or $(B,T,D)$ |
@@ -87,7 +88,10 @@ All builders return the model and support chaining.
 
 | Method | Summary | Details |
 |---|---|---|
-| `dense(number, activation_function, derivative=None, bias=0, initialization=None)` | Fully connected layer | [Dense](layers/dense.md) |
+| `conv2d(filters, kernel_size, ...)` | Learn spatial filters | [Conv2D](layers/convolution.md) |
+| `max_pooling2d()`, `average_pooling2d()`, `flatten()` | Pool or reshape each sample | [Pooling and flattening](layers/convolution.md#pooling-and-flattening) |
+| `regularization_loss()` | Sum of dense and convolution weight, bias and activity penalties | [Dense](layers/dense.md#dense-regularization) |
+| `dense(number, activation_function, derivative=None, bias=0, initialization=None, kernel_regularizer=None, bias_regularizer=None, activity_regularizer=None)` | Fully connected layer | [Dense](layers/dense.md) |
 | `embedding(vocab_size, embedding_size)` | Trainable token table; must be first | [Embedding](layers/embedding.md) |
 | `positional_embedding(max_length)` | Learned position vectors | [Positional](layers/positional-embedding.md) |
 | `norm(epsilon=1e-5)` | Layer normalization over the final feature axis | [Normalization](layers/normalization.md) |

@@ -153,7 +153,7 @@ model that failed to construct.
 
 ## Forward pass
 
-`forward(data, padding_mask=None, training=None)` performs these steps:
+`forward(data, padding_mask=None, training=None, *, verbose=False)` performs these steps:
 
 1. Convert input to the model backend and promote a 1D vector to a 2D batch.
 2. Validate rank, non-emptiness, finiteness, and feature width (or token-ID rank for embedding

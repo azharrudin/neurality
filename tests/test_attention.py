@@ -13,12 +13,14 @@ N = neurality.Neurality
 
 
 class AttentionTests(unittest.TestCase):
-    def model(self, backend, causal=True, objective='mse'):
+    def model(self, backend, causal=True, objective="mse"):
         random.seed(7)
         model = N(backend=N.Backends.PYTHON)
         model.embedding(4, 3).attention(key_size=2, causal=causal)
-        model.dense(4 if objective == 'cce' else 2,
-                    N.Activations.softmax if objective == 'cce' else N.Activations.linear)
+        model.dense(
+            4 if objective == "cce" else 2,
+            N.Activations.softmax if objective == "cce" else N.Activations.linear,
+        )
         model.backend(backend)
         return model
 
@@ -36,8 +38,8 @@ class AttentionTests(unittest.TestCase):
                 expected = []
                 for layer in model.layers:
                     fields = [(layer, name) for name in model._parameter_names(layer)]
-                    if layer['type'] == 'dense':
-                        fields += [(neuron, 'w') for neuron in layer['neurons']]
+                    if layer["type"] == "dense":
+                        fields += [(neuron, "w") for neuron in layer["neurons"]]
                     for owner, field in fields:
                         shape = N.Math.shape(owner[field])
                         for a in range(shape[0]):
@@ -51,7 +53,9 @@ class AttentionTests(unittest.TestCase):
                                 row[index] = old - 1e-6
                                 minus = N.Loss.loss_mse(model.forward(tokens), target)
                                 row[index] = old
-                                expected.append((owner, field, a, b, old, (plus - minus) / 2e-6))
+                                expected.append(
+                                    (owner, field, a, b, old, (plus - minus) / 2e-6)
+                                )
                 model.forward(tokens)
                 model.backward(target, N.Gradients.gradient_mse, learning_rate=0.1)
                 for owner, field, a, b, old, numerical in expected:
@@ -64,7 +68,7 @@ class AttentionTests(unittest.TestCase):
             original = model.forward([[0, 1, 2]])
             changed = model.forward([[0, 1, 3]])
             self.assert_close(original[0][:2], changed[0][:2])
-            attention = model._caches[1]['sequences'][0][-1]
+            attention = model._caches[1]["sequences"][0][-1]
             self.assertEqual(float(attention[0][1]), 0)
             self.assertEqual(float(attention[1][2]), 0)
             for row in attention:
@@ -73,8 +77,10 @@ class AttentionTests(unittest.TestCase):
     def test_backend_optimizer_parity(self):
         tokens = [[0, 1], [1, 0]]
         target = [[[0.2, 0.1], [0.4, -0.2]]] * 2
-        for name in ('SGD', 'Momentum', 'RMSprop', 'Adam'):
-            py, np = [self.model(backend) for backend in (N.Backends.PYTHON, N.Backends.NUMPY)]
+        for name in ("SGD", "Momentum", "RMSprop", "Adam"):
+            py, np = [
+                self.model(backend) for backend in (N.Backends.PYTHON, N.Backends.NUMPY)
+            ]
             for model in (py, np):
                 model.optimizer(getattr(N.Optimizers, name)(learning_rate=0.01))
                 for _ in range(3):
@@ -86,9 +92,11 @@ class AttentionTests(unittest.TestCase):
     def test_learning_token_prediction(self):
         tokens = [[0, 1, 2], [1, 2, 0]]
         labels = [[1, 2, 0], [2, 0, 1]]
-        targets = [[[float(k == label) for k in range(4)] for label in row] for row in labels]
+        targets = [
+            [[float(k == label) for k in range(4)] for label in row] for row in labels
+        ]
         for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
-            model = self.model(backend, objective='cce')
+            model = self.model(backend, objective="cce")
             model.optimizer(N.Optimizers.Adam(learning_rate=0.03))
             initial = N.Loss.loss_cce(model.forward(tokens), targets)
             for _ in range(100):
@@ -118,22 +126,24 @@ class AttentionTests(unittest.TestCase):
             x = [[0, 1, 0]]
             y = [[[0, 1, 0], [1, 0, 0], [0, 1, 0]]]
             neuron = model.perceptrons[0][0]
-            old = float(neuron['w'][0])
-            neuron['w'][0] = old + 1e-6
+            old = float(neuron["w"][0])
+            neuron["w"][0] = old + 1e-6
             plus = N.Loss.loss_cce(model.forward(x), y)
-            neuron['w'][0] = old - 1e-6
+            neuron["w"][0] = old - 1e-6
             minus = N.Loss.loss_cce(model.forward(x), y)
-            neuron['w'][0] = old
+            neuron["w"][0] = old
             model.forward(x)
             model.backward(y, N.Gradients.gradient_cce, learning_rate=0.1)
-            self.assertAlmostEqual((old - neuron['w'][0]) / 0.1, (plus - minus) / 2e-6, places=7)
+            self.assertAlmostEqual(
+                (old - neuron["w"][0]) / 0.1, (plus - minus) / 2e-6, places=7
+            )
 
     def test_json_and_switch(self):
         model = self.model(N.Backends.PYTHON)
         tokens = [[1, 2, 3]]
         expected = model.forward(tokens)
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'model.json'
+            path = Path(folder) / "model.json"
             model.save(path)
             for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
                 restored = N.load(path, backend=backend)
@@ -142,11 +152,11 @@ class AttentionTests(unittest.TestCase):
                 self.assert_close(restored.forward(tokens), expected)
                 restored.backward([[[0, 0]] * 3], N.Gradients.gradient_mse)
             payload = json.loads(path.read_text())
-            payload['layers'][1]['Wq'] = [[1]]
+            payload["layers"][1]["Wq"] = [[1]]
             path.write_text(json.dumps(payload))
             with self.assertRaises(ValueError):
                 N.load(path, backend=N.Backends.PYTHON)
-        path = Path('examples/titanic_survivor/model.json')
+        path = Path("examples/titanic_survivor/model.json")
         if path.exists():
             for backend in (N.Backends.PYTHON, N.Backends.NUMPY):
                 old = N.load(path, backend=backend)
@@ -169,7 +179,7 @@ class AttentionTests(unittest.TestCase):
             self.assertEqual(N.Math.shape(model.forward([0, 0])), (1, 2, 2))
 
     def test_without_numpy(self):
-        code = '''
+        code = """
 import builtins
 original = builtins.__import__
 def blocked(name, *args, **kwargs):
@@ -191,10 +201,12 @@ with tempfile.TemporaryDirectory() as directory:
     m.save(path)
     loaded = N.load(path, backend=N.Backends.PYTHON)
     assert loaded.forward(x) == m.forward(x)
-'''
-        result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True)
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()
